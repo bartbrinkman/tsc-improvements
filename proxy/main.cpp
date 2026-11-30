@@ -32,6 +32,12 @@
 #include "log.h"
 #include "lookup.h"
 #include "luaprof.h"
+#if __has_include("cabscreen.h")  // the cab display (not in every build: cabscreen_off.h)
+#include "cabscreen.h"
+#include "trainconsist.h"
+#else
+#include "cabscreen_off.h"
+#endif
 #include "flickercap.h"
 #include "controllookup.h"
 #include "funclookup.h"
@@ -47,6 +53,7 @@
 #include "patches.h"
 #include "physicsfix.h"
 #include "schedwatch.h"
+#include "drawdistance.h"
 #include "scripttiming.h"
 #include "fastpaths.h"
 #include "profiler.h"
@@ -174,8 +181,10 @@ struct Config {
     bool fastNodeLookup = false;   // [fixes] fast_node_lookup: a model's node by name from a remembered index
     bool abNodeLookup = false;
     bool abControlLookup = false;  // A/B feature control_lookup ([fixes] fast_control_lookup)
-    bool preciseLoadClock = false; // [fixes] precise_load_clock: the loading fibers' slice clock counts true milliseconds
+    bool preciseLoadClock = true;  // [fixes] precise_load_clock (default 1): the loading fibers' slice clock counts true milliseconds
     bool abLoadClock = false;
+    bool idleLoading = false;      // [fixes] idle_loading: the loading fibers also work in the game thread's render wait
+    bool abIdleLoading = false;
     bool fiberTime = false;        // [experiments] fiber_time: log the game thread's time in the loading fibers per frame
     bool abFunctionLookup = false;
     bool abNodeSetSkip = false;
@@ -826,7 +835,8 @@ void LoadConfig() {
     g_cfg.qiCache = tscfix::config::Int("fixes", "qi_cache", 1, path) != 0;
     g_cfg.fastStrings = tscfix::config::Int("fixes", "fast_strings", 0, path) != 0;
     g_cfg.fastNodeLookup = tscfix::config::Int("fixes", "fast_node_lookup", 0, path) != 0;
-    g_cfg.preciseLoadClock = tscfix::config::Int("fixes", "precise_load_clock", 0, path) != 0;
+    g_cfg.preciseLoadClock = tscfix::config::Int("fixes", "precise_load_clock", 1, path) != 0;  // (default since run clock-ab, 30 Nov)
+    g_cfg.idleLoading = tscfix::config::Int("fixes", "idle_loading", tscfix::config::Int("experiments", "idle_loading", 0, path), path) != 0;
     g_cfg.fiberTime = tscfix::config::Int("experiments", "fiber_time", 0, path) != 0;
     g_cfg.multicore = tscfix::config::Int("fixes", "multicore", 1, path) != 0;
     g_cfg.richPresence = tscfix::config::Int("fixes", "rich_presence_async", 1, path) != 0;
@@ -967,6 +977,9 @@ void LoadConfig() {
         } else if (strcmp(f, "load_clock") == 0) {  // the engine's tick count (off) or the precise slice clock (on)
             g_cfg.abLoadClock = true;
             ab::Configure(f, period, &loadclock::SetActive);
+        } else if (strcmp(f, "idle_loading") == 0) {  // loading fibers in the render wait (on) or not (off), precise clock in both
+            g_cfg.abIdleLoading = true;
+            ab::Configure(f, period, &loadclock::SetIdleActive);
         } else if (strcmp(f, "fast_strings") == 0) {
             g_cfg.abFastStrings = true;
             ab::Configure(f, period, &fastpaths::SetActive);
@@ -1165,6 +1178,7 @@ void InstallD3dIfReady() {
         flickercap::SetCrop(tscfix::config::Int("experiments", "flicker_crop_x", 0, g_cfg.iniPath), tscfix::config::Int("experiments", "flicker_crop_y", 0, g_cfg.iniPath),
                             tscfix::config::Int("experiments", "flicker_crop_w", 0, g_cfg.iniPath), tscfix::config::Int("experiments", "flicker_crop_h", 0, g_cfg.iniPath));
     }
+    cabscreen::Configure(g_cfg.iniPath);
     {
         resolve::Options r;
         r.kernel = tscfix::config::Int("graphics", "better_resolve", 1, g_cfg.iniPath);  // (default: Lanczos)
@@ -1219,6 +1233,12 @@ DWORD WINAPI Startup(void*) {
         InstallD3dIfReady();
         for (const char* name : engines) {
             if (HMODULE h = GetModuleHandleA(name)) {
+                // [render] view_distance_m (or [experiments], for bench runs): scenery tiles loaded and drawn to this
+                // distance (0: the game's own). First: the scenery manager makes its grids while the game starts,
+                // on its own thread, while the installs below still run.
+                if (int metres = tscfix::config::Int("render", "view_distance_m", tscfix::config::Int("experiments", "view_distance_m", 0, g_cfg.iniPath),
+                                                     g_cfg.iniPath))
+                    drawdistance::Install(h, metres);
                 Log("engine module %s loaded", name);
                 InstallUiHooks(h);
                 if (g_cfg.profileLua) luaprof::Install(h, g_mainThreadId);
@@ -1261,6 +1281,8 @@ DWORD WINAPI Startup(void*) {
                                                   tscfix::config::Int("experiments", "camera_rest_log", 0, g_cfg.iniPath) != 0) &&
                     !g_cfg.abCameraRest)
                     physicsfix::SetCameraRestActive(true);
+                // The player's train for the cab display (its coupled units).
+                if (cabscreen::Enabled()) trainconsist::Install(h);
                 if (tscfix::config::Int("experiments", "sched_watch", 0, g_cfg.iniPath) && schedwatch::Install(h) &&
                     tscfix::config::Int("experiments", "vehicle_watch", 0, g_cfg.iniPath))
                     schedwatch::InstallVehicles(h);
@@ -1326,9 +1348,11 @@ DWORD WINAPI Startup(void*) {
                 {
                     // (one install for both: the instrument hooks a function that the clock's install reads)
                     bool clock = g_cfg.preciseLoadClock || g_cfg.abLoadClock;
-                    if ((clock || g_cfg.fiberTime) && loadclock::Install(h, clock, g_cfg.fiberTime) && g_cfg.preciseLoadClock &&
-                        !g_cfg.abLoadClock)
-                        loadclock::SetActive(true);
+                    bool idle = g_cfg.idleLoading || g_cfg.abIdleLoading;
+                    if ((clock || g_cfg.fiberTime || idle) && loadclock::Install(h, clock, g_cfg.fiberTime, idle)) {
+                        if ((g_cfg.preciseLoadClock || idle) && !g_cfg.abLoadClock) loadclock::SetActive(true);
+                        if (g_cfg.idleLoading && !g_cfg.abIdleLoading) loadclock::SetIdleActive(true);
+                    }
                 }
                 if (g_cfg.shadowCull || g_cfg.abShadowCull) {
                     g_cfg.cull.cascadeCount = g_cfg.cascadeCount;

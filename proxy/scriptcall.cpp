@@ -138,7 +138,10 @@ int CallInner(void* L, uintptr_t frame) {
         ++g_misses;
         void* entity = GlobalUserdata(L, "mEntityAddress");
         void* script = entity ? GlobalUserdata(L, "mScriptAddress") : nullptr;
-        if (entity && script) Insert(L, entity, script);
+        if (entity && script) {
+            Insert(L, entity, script);
+            controllookup::SetCurrent(controllookup::Pair(L, script, frame));  // (Call() puts the previous pair back)
+        }
         return g_call(L);  // the engine's own path this time
     }
     if (g_isString(L, 1) != 1) return g_call(L);  // also false on an empty stack (no arguments)

@@ -12,7 +12,7 @@ You need Train Simulator Classic on Windows, 64-bit, from Steam. The mod was tes
 
 1. Go to the [Releases](../../releases) page. Download the newest `tsc-improvements-<version>.zip`.
 2. Open the game folder. In Steam, right-click **Train Sim Classic**. Select **Manage**, then **Browse local files**. This opens the folder that has `RailWorks64.exe` in it.
-3. Unzip the two files `version.dll` and `tscfix.ini` into that folder.
+3. Unzip the zip file into that folder. You get `version.dll`, `tscfix.ini` and the folder `tscfix-cabscreen`.
 4. Start the game as usual.
 
 When the mod runs, it writes the file `tscfix.log` into the game folder.
@@ -22,7 +22,7 @@ Do you already have a `version.dll` from a different mod in the game folder? The
 ## Remove
 
 1. Close the game.
-2. In the game folder, delete `version.dll`, `tscfix.ini` and `tscfix.log`.
+2. In the game folder, delete `version.dll`, `tscfix.ini`, `tscfix.log` and the folder `tscfix-cabscreen`.
 
 Steam's "Verify integrity of game files" does not remove the mod. You must delete the files yourself.
 
@@ -30,6 +30,9 @@ Steam's "Verify integrity of game files" does not remove the mod. You must delet
 
 - **More frames per second.** The game draws the picture on more processor cores. On the test PC, a standing view at Haarlem took 26.7 ms per frame with the mod and 39.0 ms without it.
 - **Fewer stutters.** Some slow steps of the game are made faster. Examples are scenery that unloads and script calls that change nothing.
+- **Fewer stutters when scenery loads.** The game loads new scenery in short time slices. The mod measures these slices with an exact clock. On a 9-minute test drive, frames over 50 ms went from 34 to 3.
+- **Cab screen for the NS SLT.** The screen in the cab shows the mod's own pages, in the layout of the NS diagnosis screens: the train with its doors, traction, brakes and cameras, energy use, faults and controls. Click on the screen to change pages.
+- **Longer view distance (optional).** Set `view_distance_m=4000` in `tscfix.ini` to see scenery up to 4 km away. This costs frame rate.
 - **Fewer crashes from memory limits.** Two fixed memory areas of the game get more room.
 - **Steadier picture.**
   - Numbers on signs no longer flicker.
@@ -68,4 +71,4 @@ How the mod works, how to build it and all settings are in [docs/TECHNICAL.md](d
 
 No part of the game is stored in this project. See [docs/IP-POLICY.md](docs/IP-POLICY.md).
 
-MinHook (BSD 2-clause license) is in `third_party/minhook`.
+MinHook (BSD 2-clause license) is in `third_party/minhook`. Lua 5.4 (MIT license) is in `third_party/lua`.

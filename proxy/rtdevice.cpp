@@ -406,6 +406,7 @@ UINT VertexCount(D3DPRIMITIVETYPE type, UINT prims) {
 
 class RtDevice;
 RtDevice* g_device = nullptr;
+std::atomic<bool> g_deferPace{false};  // SetDeferredPacing
 // Exclusive device access for a thread that must call the device directly while the render
 // thread replays (a side recorder building geometry): the render thread parks at its next
 // command boundary (or is idle) until the caller is done.
@@ -1358,18 +1359,18 @@ class RtDevice final : public RtDeviceGen {
             }
             return hr;
         }
+        FinishPace();  // (a wait left open by the frame before)
         uint64_t frame = ++framesSubmitted_;
         Record(17, [this, d = real_, w, frame](const uint8_t*) {
             HRESULT hr = d->Present(nullptr, nullptr, w, nullptr);
             lastPresent_.store(hr, std::memory_order_relaxed);
             framesPresented_.store(frame, std::memory_order_release);
         });
-        // At most one frame in flight: wait until the previous frame has been presented.
-        LARGE_INTEGER t0, t1;
-        QueryPerformanceCounter(&t0);
-        while (framesPresented_.load(std::memory_order_acquire) + 1 < frame) _mm_pause();
-        QueryPerformanceCounter(&t1);
-        paceWaitTicks_ += t1.QuadPart - t0.QuadPart;
+        // At most one frame in flight: wait until the previous frame has been presented. With
+        // deferred pacing the wait is taken at the frame loop's loading turn (loadclock), which
+        // fills it with the loading fibers' work first.
+        paceFrame_ = frame;
+        if (!g_deferPace.load(std::memory_order_relaxed)) FinishPace();
         if (frame % 16 == 0) SweepPins(false);
         ReportStats(frame);
         return lastPresent_.load(std::memory_order_relaxed);
@@ -2171,12 +2172,28 @@ class RtDevice final : public RtDeviceGen {
     std::atomic<DWORD> renderThread_{0};
     HANDLE thread_ = nullptr;
     std::atomic<bool> stop_{false};
+  public:
+    // The open pacing wait (game thread): true while the frame before the last submitted one is
+    // not presented yet.
+    bool PacePending() const { return paceFrame_ && framesPresented_.load(std::memory_order_acquire) + 1 < paceFrame_; }
+    void FinishPace() {
+        if (!paceFrame_) return;
+        LARGE_INTEGER t0, t1;
+        QueryPerformanceCounter(&t0);
+        while (framesPresented_.load(std::memory_order_acquire) + 1 < paceFrame_) _mm_pause();
+        QueryPerformanceCounter(&t1);
+        paceWaitTicks_ += t1.QuadPart - t0.QuadPart;
+        paceFrame_ = 0;
+    }
+
+  private:
     std::atomic<ULONG> refs_{1};
     Ring ring_;
     PinTable pins_;
 
     std::atomic<uint64_t> framesPresented_{0};
     uint64_t framesSubmitted_ = 0;
+    uint64_t paceFrame_ = 0;  // the frame whose pacing wait is still open (0: none)
     std::atomic<HRESULT> lastPresent_{D3D_OK};
 
     // Shadow state (generation-stamped; ++gen forgets everything except render targets), one per
@@ -2336,6 +2353,11 @@ void RetakeOwnPause(int depth) {
 }
 }  // namespace
 bool OverlapRunning() { return g_device && g_device->Overlapping(); }
+void SetDeferredPacing(bool on) { g_deferPace.store(on, std::memory_order_relaxed); }
+bool PacePending() { return g_device && g_device->PacePending(); }
+void FinishPace() {
+    if (g_device) g_device->FinishPace();
+}
 void LogThreadRole() {
     if (g_device) g_device->LogThreadRole();
 }

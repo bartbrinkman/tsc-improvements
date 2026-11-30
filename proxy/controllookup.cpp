@@ -212,6 +212,8 @@ Current SetCurrent(Current now) {
     return before;
 }
 void SetToString(ToStringFn toString) { g_toString = toString; }
+Current Get() { return t_current; }
+ToStringFn ToString() { return g_toString; }
 void SetActive(bool on) { g_active = on; }
 
 bool Install(HMODULE engine, int mode) {

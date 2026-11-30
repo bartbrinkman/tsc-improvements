@@ -101,6 +101,12 @@ void SegmentDone();
 // `fresh`: the worker starts knowing nothing of the device state (its commands are replayed after
 // commands the caller records later, as when the queue holder forks and keeps the queue).
 bool ForkAhead(DWORD worker, bool fresh = false);
+// Deferred pacing (game thread): Present no longer waits for the frame before to be presented;
+// the wait stays open until FinishPace (or the next Present). PacePending: the wait is open and
+// not over yet.
+void SetDeferredPacing(bool on);
+bool PacePending();
+void FinishPace();
 // Crash report: the calling thread's recording role and the overlap's segments.
 void LogThreadRole();
 // Commands the calling thread has recorded so far (a counter for measurements).

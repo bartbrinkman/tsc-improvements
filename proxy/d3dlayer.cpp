@@ -15,6 +15,11 @@
 #include <cstdio>
 #include <cstring>
 
+#if __has_include("cabscreen.h")  // the cab display (not in every build: cabscreen_off.h)
+#include "cabscreen.h"
+#else
+#include "cabscreen_off.h"
+#endif
 #include "d3dnames.h"
 #include "flickercap.h"
 #include "glitch.h"
@@ -303,6 +308,12 @@ HRESULT STDMETHODCALLTYPE GlitchSetViewport(IDirect3DDevice9* d, const D3DVIEWPO
     glitch::NoteViewport(vp);
     return Orig<decltype(&GlitchSetViewport)>(kDev, 47)(d, vp);
 }
+// The game's DrawIndexedPrimitive, through the cab display (cabscreen.h) when it is on.
+HRESULT DrawIndexedNext(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, INT base, UINT minIndex, UINT verts, UINT start, UINT prims) {
+    auto orig = Orig<cabscreen::DrawIndexedFn>(kDev, 82);
+    if (cabscreen::Enabled()) return cabscreen::DrawIndexed(orig, d, t, base, minIndex, verts, start, prims);
+    return orig(d, t, base, minIndex, verts, start, prims);
+}
 HRESULT STDMETHODCALLTYPE GlitchDrawIndexed(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, INT base, UINT minIndex, UINT verts,
                                             UINT start, UINT prims) {
     postfx::OnDraw(d);
@@ -312,7 +323,7 @@ HRESULT STDMETHODCALLTYPE GlitchDrawIndexed(IDirect3DDevice9* d, D3DPRIMITIVETYP
     }
     glitch::NoteDraw(base, start, prims);
     bool pick = glitch::PickBegin(d);
-    HRESULT hr = Orig<decltype(&GlitchDrawIndexed)>(kDev, 82)(d, t, base, minIndex, verts, start, prims);
+    HRESULT hr = DrawIndexedNext(d, t, base, minIndex, verts, start, prims);
     if (pick) glitch::PickEnd(d);
     return hr;
 }
@@ -487,6 +498,7 @@ HRESULT STDMETHODCALLTYPE Reset(IDirect3DDevice9* d, D3DPRESENT_PARAMETERS* pp) 
     resolve::OnReset();
     postfx::OnReset();
     flickercap::OnReset();
+    cabscreen::OnReset();
     return Orig<decltype(&Reset)>(kDev, kReset)(d, pp);
 }
 
@@ -570,7 +582,7 @@ HRESULT STDMETHODCALLTYPE DrawPostfx(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, UI
 HRESULT STDMETHODCALLTYPE DrawIndexedPostfx(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, INT base, UINT minIndex, UINT verts, UINT start, UINT prims) {
     Count(kDev, 82);
     postfx::OnDraw(d);
-    return Orig<decltype(&DrawIndexedPostfx)>(kDev, 82)(d, t, base, minIndex, verts, start, prims);
+    return DrawIndexedNext(d, t, base, minIndex, verts, start, prims);
 }
 HRESULT STDMETHODCALLTYPE DrawUPPostfx(IDirect3DDevice9* d, D3DPRIMITIVETYPE t, UINT prims, const void* data, UINT stride) {
     Count(kDev, 83);
@@ -638,6 +650,7 @@ HRESULT STDMETHODCALLTYPE Present(IDirect3DDevice9* d, const RECT* a, const RECT
     resolve::OnPresent(d);
     postfx::OnPresent(d);
     LensPresent();  // before the capture, so the log line of a frame comes before the line of a capture that ends with it
+    cabscreen::OnPresent(d);
     flickercap::OnPresent(d);
     static unsigned frames = 0, failures = 0;
     if (g_opt.samplerProbe) SamplerProbeFrame(frames + 1);
@@ -1386,7 +1399,7 @@ HRESULT STDMETHODCALLTYPE LensDrawIndexed(IDirect3DDevice9* d, D3DPRIMITIVETYPE 
     LensThread& t = t_lens;
     postfx::OnDraw(d);
     if (g_lensPickFrames > 0 && GetCurrentThreadId() == g_lensThread) return LensPick(d, ty, base, minIndex, verts, start, prims);
-    if (!t.active) return Orig<decltype(&LensDrawIndexed)>(kDev, 82)(d, ty, base, minIndex, verts, start, prims);
+    if (!t.active) return DrawIndexedNext(d, ty, base, minIndex, verts, start, prims);
     IDirect3DVertexBuffer9* vb = nullptr;
     UINT offset = 0, stride = 0;
     if (SUCCEEDED(d->GetStreamSource(0, &vb, &offset, &stride)) && vb) vb->Release();
@@ -1409,7 +1422,7 @@ HRESULT STDMETHODCALLTYPE LensDrawIndexed(IDirect3DDevice9* d, D3DPRIMITIVETYPE 
         d->SetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, *reinterpret_cast<DWORD*>(&g_lensSlope));
     }
     if (query) g_lensQuery->Issue(D3DISSUE_BEGIN);
-    HRESULT hr = Orig<decltype(&LensDrawIndexed)>(kDev, 82)(d, ty, base, minIndex, verts, start, prims);
+    HRESULT hr = DrawIndexedNext(d, ty, base, minIndex, verts, start, prims);
     if (query) {
         g_lensQuery->Issue(D3DISSUE_END);
         LensDraw x{prims, 0, bias, {}};
@@ -1538,6 +1551,7 @@ void PlanDeviceSlots() {
         if (!g_devWant[83]) want(83, reinterpret_cast<void*>(&DrawUPPostfx));         // DrawPrimitiveUP
         if (!g_devWant[84]) want(84, reinterpret_cast<void*>(&DrawIndexedUPPostfx));  // DrawIndexedPrimitiveUP
     }
+    if (cabscreen::Enabled() && !g_devWant[82]) want(82, reinterpret_cast<void*>(&DrawIndexedPostfx));  // (it calls the cab display)
     if (g_opt.census) {
         for (int i = 0; i < kDevSlots; ++i)
             if (!g_devWant[i]) g_devWant[i] = EmitThunk(kDev, i);

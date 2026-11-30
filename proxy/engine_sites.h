@@ -210,6 +210,17 @@ enum Site : uint16_t {
     HeapLoadBuffer,
     SetNodeState,
     CrashSample,
+    ScriptGetIsPlayer,
+    WideStringRelease,
+    RailVehicleIid,
+    ScriptSetText,
+    ScriptGetRVNumber,
+    RailEngineIid,
+    SceneryGridsRoute,
+    SceneryGridsScenario,
+    LoaderGridSetup,
+    CullGridSetup,
+    SetViewDistance,
     kSiteCount
 };
 
@@ -416,6 +427,17 @@ inline constexpr sites::Site kSites[kSiteCount] = {
     {0xa28eac9ae998b833ull, 16, 1, 2, 6, 0x7, nullptr},  // HeapLoadBuffer
     {0xea0b1ee78f8658a0ull, 24, 1, 1, 5, 0x4a1, nullptr},  // SetNodeState
     {0x264ff6d3d6c70edeull, 48, 0, 0, 0, 0x5a9, nullptr},  // CrashSample
+    {0x6003428f30374a7cull, 16, 0, 0, 0, 0x0, nullptr},  // ScriptGetIsPlayer
+    {0x53e5bd785c57c9f6ull, 48, 0, 0, 0, 0x0, nullptr},  // WideStringRelease
+    {0xdbcbce91af809251ull, 16, 1, 2, 6, 0x19, nullptr},  // RailVehicleIid
+    {0x06be5e2ac999c54cull, 16, 0, 0, 0, 0x0, nullptr},  // ScriptSetText
+    {0x947c963350966f32ull, 24, 0, 0, 0, 0x0, nullptr},  // ScriptGetRVNumber
+    {0x747ff31eb384c2acull, 16, 1, 2, 6, 0x19, nullptr},  // RailEngineIid
+    {0xbe27653cfd12f547ull, 32, 0, 0, 0, 0x0, nullptr},  // SceneryGridsRoute
+    {0x80d4152a2edad710ull, 32, 0, 0, 0, 0x0, nullptr},  // SceneryGridsScenario
+    {0xf274d7c5a9a34a74ull, 32, 0, 0, 0, 0x0, nullptr},  // LoaderGridSetup
+    {0x1559552b56000a91ull, 32, 0, 0, 0, 0x0, nullptr},  // CullGridSetup
+    {0x0000000000000000ull, 0, 2, 0, 0, 0x3a, ".?AVcGraphicsEngine@@"},  // SetViewDistance
 };
 
 // The resolved locations (offsets from the module base; 0 = not found), resolved once.

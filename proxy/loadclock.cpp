@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "log.h"
+#include "rtdevice.h"
 #include "sites.h"
 
 // The engine's loading fibers (game version v79.0a) share the game thread. The frame loop gives
@@ -29,6 +30,14 @@
 //
 // [experiments] fiber_time: the yield is hooked. The time from the frame loop's yield call to its
 // return is the time all loading fibers took in that frame.
+//
+// [fixes] idle_loading: with the render thread, Present waits until the frame before has been
+// presented (at most one frame in flight), and the game thread spins in that wait. The wait is
+// moved to the frame loop's loading turn (rt::SetDeferredPacing), which comes right after the
+// render. There the fibers get more turns, each one the engine's own forced yield, while the wait
+// is open and the fibers have work; then the rest of the wait is taken. So the fibers run at their
+// own place in the frame and only in time the game thread would spend waiting. A turn can end a
+// little after the wait (one object's load), so the precise clock is on with it.
 namespace tscfix::loadclock {
 namespace {
 
@@ -104,6 +113,14 @@ struct Stats {
     double waitTotal, waitLongest;
 };
 Stats g_stats[2];               // [0] engine clock, [1] precise clock
+volatile bool g_idle = false;   // idle loading on
+bool g_idleInstalled = false;
+constexpr double kIdleCapMs = 50.0;  // (a guard: no wait is this long)
+struct IdleStats {
+    int frames, turns;
+    double total, longest, over;  // ms of extra turns; ms the turns ran past the end of the wait
+};
+IdleStats g_idleStats;
 constexpr int kReportFrames = 600;
 
 void FiberYield(char forced) {
@@ -123,6 +140,33 @@ void FiberYield(char forced) {
         s.waitTotal += ms;
         if (ms > s.waitLongest) s.waitLongest = ms;
         return;
+    }
+    if (g_idle && g_precise) {
+        // More turns while the game thread would wait for the render thread.
+        LONGLONG i0 = Counter();
+        double used = 0, past = 0;
+        int turns = 0;
+        while (rt::PacePending() && used < kIdleCapMs) {
+            LONGLONG a = Counter();
+            g_yield(forced);
+            LONGLONG b = Counter();
+            ++turns;
+            used = static_cast<double>(b - i0) * g_msPerTick;
+            if (!rt::PacePending()) past = static_cast<double>(b - a) * g_msPerTick;  // (an upper bound)
+            if (static_cast<double>(b - a) * g_msPerTick < 0.01) break;  // no fiber had work
+        }
+        rt::FinishPace();
+        IdleStats& d = g_idleStats;
+        ++d.frames, d.turns += turns, d.total += used, d.over += past;
+        if (used > d.longest) d.longest = used;
+        if (d.frames >= kReportFrames) {
+            Log("idleloading: %d frames: %.2f extra turns and %.3f ms of loading per frame in the render wait, longest %.2f ms; "
+                "turns ending after the wait: up to %.3f ms per frame",
+                d.frames, static_cast<double>(d.turns) / d.frames, d.total / d.frames, d.longest, d.over / d.frames);
+            d = IdleStats{};
+        }
+    } else if (g_idleInstalled) {
+        rt::FinishPace();
     }
     ++s.frames;
     s.total += ms;
@@ -153,7 +197,7 @@ BYTE* Operand(HMODULE engine, BYTE* insn, size_t dispAt, size_t insnLength) {
 
 }  // namespace
 
-bool Install(HMODULE engine, bool clock, bool fiberTime) {
+bool Install(HMODULE engine, bool clock, bool fiberTime, bool idleLoading) {
     // All fingerprints first: a hook changes the first bytes of its function.
     auto clockFn = static_cast<BYTE*>(sites::Find(engine, kClock));
     auto yieldFn = static_cast<BYTE*>(sites::Find(engine, kYield));
@@ -174,13 +218,14 @@ bool Install(HMODULE engine, bool clock, bool fiberTime) {
 
     MH_Initialize();
     bool any = false;
+    clock |= idleLoading;  // (idle loading runs on the precise clock)
     if (clock) {
         bool ok = MH_CreateHook(clockFn, reinterpret_cast<void*>(&Clock), reinterpret_cast<void**>(&g_clock)) == MH_OK &&
                   MH_EnableHook(clockFn) == MH_OK;
         Log("loadclock: slice clock %s", ok ? "hooked (the engine's tick count until switched on)" : "hook failed");
         any |= ok;
     }
-    if (fiberTime) {
+    if (fiberTime || idleLoading) {
         // The frame loop's call must be the yield, else the frame cannot be told from other calls.
         BYTE* call = frameLoop ? frameLoop + kFrameLoopCall : nullptr;
         if (!call || Operand(engine, call, 1, 5) != yieldFn) {
@@ -191,11 +236,20 @@ bool Install(HMODULE engine, bool clock, bool fiberTime) {
                       MH_EnableHook(yieldFn) == MH_OK;
             Log("fibertime: fiber yield %s; one line per %d frames", ok ? "hooked" : "hook failed", kReportFrames);
             any |= ok;
+            g_idleInstalled = ok && idleLoading;
+            if (idleLoading) Log("idleloading: %s", g_idleInstalled ? "installed" : "NOT installed");
         }
     }
     return any;
 }
 
 void SetActive(bool active) { g_want = active; }
+
+void SetIdleActive(bool active) {
+    if (!g_idleInstalled) return;
+    if (active) g_want = true;
+    g_idle = active;
+    rt::SetDeferredPacing(active);
+}
 
 }  // namespace tscfix::loadclock

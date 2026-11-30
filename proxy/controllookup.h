@@ -36,5 +36,7 @@ Current Pair(void* L, void* script, uintptr_t frame);  // a pair with the genera
 Current SetCurrent(Current now);
 void PairsChanged();  // a script state was set up or bound again (scriptcall.cpp)
 void SetToString(ToStringFn toString);
+Current Get();          // the pair of the call that runs now on this thread (fields null: none)
+ToStringFn ToString();  // the engine's lua_tostring (null until the script call hook is installed)
 
 }  // namespace tscfix::controllookup

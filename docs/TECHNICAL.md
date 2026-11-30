@@ -25,7 +25,7 @@ A site that does not resolve (another game version) switches off only the change
 
 Field offsets inside engine objects are in the source. They tell where the mod reads or writes, not what the game's code is. See [IP-POLICY.md](IP-POLICY.md).
 
-Hooks use MinHook (`third_party/minhook`).
+Hooks use MinHook (`third_party/minhook`). The cab display's setup files run in Lua 5.4 (`third_party/lua`, MIT license).
 
 ## Render threading (`[threading] render=1`)
 
@@ -73,7 +73,8 @@ Measured standing at Haarlem: 26.7 ms per frame, stock 39.0 ms. Results between 
 | `fast_function_lookup` | 0 | A script call finds its engine function from an index. | `funclookup.cpp` |
 | `fast_node_lookup` | 0 | A model's node is found by name from an index. | `nodelookup.cpp` |
 | `fast_strings` | 0 | Faster engine string compare with the same results. | `fastpaths.cpp` |
-| `precise_load_clock` | 0 | The loading fibers' slice clock counts true milliseconds (from `QueryPerformanceCounter`), not the coarse system tick. | `loadclock.cpp` |
+| `precise_load_clock` | 1 | The loading fibers' slice clock counts true milliseconds (from `QueryPerformanceCounter`). The game's clock is `GetTickCount` as a float: a 2 ms loading slice runs to the next system tick (15.6 ms), and after days of Windows uptime to the next float step (64 ms after 6 days). In a 9-minute drive with A/B switching, frames over 50 ms went from 34 to 3 and the worst frame from 443 ms to 60 ms. | `loadclock.cpp` |
+| `idle_loading` | 0 | With the render thread, the loading fibers also work in the time the game thread waits for the render thread at the end of a frame. They run at their own place in the frame (the engine's yield after the render). It helps only when the render thread or vsync sets the pace. | `loadclock.cpp`, `rtdevice.cpp` |
 
 ## Picture (`[graphics]`)
 
@@ -88,6 +89,23 @@ Measured standing at Haarlem: 26.7 ms per frame, stock 39.0 ms. Results between 
 | `lamp_fade` | 1 | Lamp light and lamp glow get weaker as the scene gets bright, between `lamp_fade_from_percent` (25) and `lamp_fade_to_percent` (70) of scene brightness. The brightness is a slow average (about 30 s), so the light does not change with each frame. In full daylight 10% of the light stays. | `postfx.cpp` |
 | `anisotropy` | 0 | 0 keeps the game's level (4). Else 8 or 16. | `resolve.cpp` |
 | `blend_over_time` | 0 | While the camera stands, each frame also takes a part of the frame before (calms far thin lines). Not finished: off. | `postfx.cpp` |
+
+## View distance (`[render]`)
+
+| Key | Default | What it does | Source |
+|---|---|---|---|
+| `view_distance_m` | 0 | 0: the game's own scenery distance (grids of 4 x 4 tiles of 1024 m, or 6 x 6 on the highest View Distance setting: scenery to about 2 or 3 km). Else the scenery manager's two tile grids get N x N tiles with N = 2 x (ceil(d / 1024) + 1), at most 20, so every tile within d of the camera loads. Its cull grid cells grow to match, and the camera's far plane is raised to at least N / 2 x 1024 m. Each model still has its own largest draw distance. 4000 costs about 19% of frame rate on the test drive. | `drawdistance.cpp` |
+
+## Cab display (`[cabscreen]`)
+
+The NS SLT's cab screen shows pages that the mod draws: Monitoring 1 and 2, Storing, Instructie, Bediening and Monteur scherm. The layout follows the NS diagnosis screens. The Trein page shows each unit as an oval with its number and, per row, the doors per car, traction and ED brake per traction installation (two per unit), the disc brake per bogie (Jacobs bogies), the magnetic track brake on the bogies without motors, block brake and slip, and the cameras. The pages respond to mouse clicks on the screen.
+
+| Key | Default | What it does |
+|---|---|---|
+| `enabled` | 1 | The cab display on. |
+| `scale` | 2 | Pixels of the page texture per page unit. |
+
+The train's composition comes from the engine (vehicles, their order and orientation, motor cars from the engine interface). A setup file per train in the game folder's `tscfix-cabscreen` folder (Lua 5.4, `third_party/lua`) turns it into unit numbers, car names, bogies and traction installations: functions `number(texts)`, `car(texts)`, `bogies(cars)`, `installations(bogies)` and `unit(number)`. See `release/cabscreen/NS SLT.lua`. Source: `cabscreen.cpp` (the screen draw), `cabpages.cpp` (the pages), `trainconsist.cpp` (the train), `screenoutline.h` (the screen mesh drawn as its outline).
 
 ## Other settings
 
@@ -147,5 +165,7 @@ Run `git config core.hooksPath githooks` after you clone. The pre-commit hook bl
 | `physicsfix.cpp` | Physics index, brake hold, cab camera, camera rest |
 | `entitysearch.cpp`, `nodeskip.cpp`, `controllookup.cpp`, `scriptcall.cpp`, `qicache.cpp`, `scripttiming.cpp`, `funclookup.cpp`, `nodelookup.cpp`, `lookup.cpp` | Script call speed-ups |
 | `safecounts.cpp`, `cowtable.h` | Thread safety |
-| `loadclock.cpp` | Loading fibers' clock |
+| `loadclock.cpp` | Loading fibers' clock and idle loading |
+| `drawdistance.cpp` | View distance |
+| `cabscreen.cpp`, `cabpages.cpp`, `trainconsist.cpp`, `screenoutline.h` | Cab display |
 | `flickercap.cpp`, `glitch.cpp`, `framelog.cpp`, `profiler.cpp`, `trace.cpp`, `telemetry.cpp`, `ab.cpp` | Measurement and diagnosis |

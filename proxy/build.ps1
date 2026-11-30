@@ -15,13 +15,19 @@ if ($LASTEXITCODE -ne 0) { throw 'wrapper generation failed' }
 $mh = Join-Path $root 'third_party\minhook'
 $files = @(Get-ChildItem $PSScriptRoot -Filter *.cpp) + @(Get-ChildItem "$mh\src" -Filter *.c) + @(Get-Item "$mh\src\hde\hde64.c")
 $src = ($files | ForEach-Object { "`"$($_.FullName)`"" }) -join ' '
+# Lua 5.4 (third_party/lua, MIT) for the cab display's setup files: compiled apart, at its own warning level.
+$lua = Join-Path $root 'third_party\lua'
+$luaOut = Join-Path $out 'lua'
+New-Item -ItemType Directory -Force $luaOut | Out-Null
+$luaSrc = (Get-ChildItem $lua -Filter *.c | ForEach-Object { "`"$($_.FullName)`"" }) -join ' '
 
 # A batch file sidesteps PowerShell 5.1 quoting rules for cmd.exe.
 $bat = Join-Path $out 'build.cmd'
 @"
 @echo off
 call "$($vcvars.FullName)" >nul 2>nul
-cl /nologo /std:c++17 /O2 /Zi /MT /EHsc /W4 /LD /I"$mh\include" /I"$mh\src" /I"$out" /Fo"$out\\" /Fd"$out\\" /Fe"$out\version.dll" $src /link /NOLOGO /DEBUG /OPT:REF /OPT:ICF /PDB:"$out\version.pdb" /PDBALTPATH:version.pdb user32.lib kernel32.lib
+cl /nologo /c /O2 /MT /W1 /Fo"$luaOut\\" $luaSrc >nul || exit /b 1
+cl /nologo /std:c++17 /O2 /Zi /MT /EHsc /W4 /LD /I"$mh\include" /I"$mh\src" /I"$out" /I"$lua" /Fo"$out\\" /Fd"$out\\" /Fe"$out\version.dll" $src "$luaOut\*.obj" /link /NOLOGO /DEBUG /OPT:REF /OPT:ICF /PDB:"$out\version.pdb" /PDBALTPATH:version.pdb user32.lib kernel32.lib gdi32.lib
 "@ | Set-Content -Encoding ascii $bat
 
 $ErrorActionPreference = 'Continue'
